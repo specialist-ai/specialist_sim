@@ -81,7 +81,7 @@ class Cfg:
   image_size: int = 360
   supersample: int = 2
   """Rays across each pixel, averaged: the robot's 720 px frame averaged to 360."""
-  finger: tuple[float, float] = (116.0, 1.27)
+  finger: tuple[float, float] = gripper.GAINS
   """The finger servo's stiffness and damping: the robot's."""
   camera_latency: float = 0.12
   """Seconds a frame takes to reach a policy once the shutter has fallen. The
@@ -236,16 +236,19 @@ class Env[T: Task]:
     spec = task.spec()
     task.lighting.stand(spec)
     lenses = {hand: cfg.lenses.get(hand, Lens()) for hand in HANDS}
-    for hand in HANDS:
+    grippers = [
       gripper.attach(
         spec, cfg.embodiment.attach(spec, hand), hand, lenses[hand], cfg.finger
       )
+      for hand in HANDS
+    ]
     # The batch copies the model, so a later write to it never reaches the physics.
     model = spec.compile()
     self.model = model
-    self.hands = tuple(gripper.bind(model, hand) for hand in HANDS)
+    self.hands = tuple(
+      gripper.bind(model, hand, one) for hand, one in zip(HANDS, grippers, strict=True)
+    )
     self._driven = [HANDS.index(hand) for hand in cfg.driven]
-    self._servos = np.array([hand.servo for hand in self.hands])
     roots = model.body_rootid[[hand.base for hand in self.hands]]
     free = model.jnt_type[model.body_jntadr] == mujoco.mjtJoint.mjJNT_FREE
     self._object_bodies = np.flatnonzero(free & ~np.isin(model.body_rootid, roots))
@@ -282,6 +285,8 @@ class Env[T: Task]:
     self.sim = Batch(
       model, num_envs, nthread=min(num_envs, os.cpu_count() or 1), persistent=True
     )
+    for hand in self.hands:
+      hand.gripper.bind(self.sim)
     rows = clock.per_step
     hands = len(HANDS)
     self._qpos_rows = np.zeros((num_envs, rows, model.nq))
@@ -349,9 +354,7 @@ class Env[T: Task]:
     self.sim.forward(chosen, stage=VEL)
     if self.task.settle:
       self._settle(chosen, round(self.task.settle / self.cfg.clock.row_dt))
-    states = gripper.states(self.hands, self.sim.qpos, self.sim.xpos, self.sim.xquat)[
-      chosen
-    ]
+    states = gripper.states(self.hands, self.sim)[chosen]
     self._last[chosen] = states
     self._state_rows[chosen] = states[:, None]
     self._setpoint_rows[chosen] = states[:, None]
@@ -385,9 +388,7 @@ class Env[T: Task]:
       self._command(setpoint[:, row], twist[:, row])
       self._advance((self._row + row) * clock.per_row)
       self._qpos_rows[:, row] = self.sim.qpos
-      self._state_rows[:, row] = gripper.states(
-        self.hands, self.sim.qpos, self.sim.xpos, self.sim.xquat
-      )
+      self._state_rows[:, row] = gripper.states(self.hands, self.sim)
     self._setpoint_rows = setpoint
     self._last = setpoint[:, -1].copy()
     self._row += clock.per_step
@@ -468,7 +469,8 @@ class Env[T: Task]:
     qpos = self.sim.qpos[env]
     for index, (hand, state) in enumerate(zip(self.hands, hands, strict=True)):
       self.embodiment.place(qpos, index, state[:7])
-      qpos[list(hand.fingers)] = state[7], -state[7]
+      for joint, angle in gripper.fingers(state[7]).items():
+        qpos[self.model.joint(f"{hand.name}_gripper_{joint}").qposadr[0]] = angle
     qpos[self._object_q] = objects
 
   def _touching(self, env: int) -> bool:
@@ -483,7 +485,7 @@ class Env[T: Task]:
   def _settle(self, env_ids: Sequence[int], rows: int) -> None:
     """Run the named envs alone for ``rows`` rows, every hand held where it
     stands. The other envs stand still."""
-    held = gripper.states(self.hands, self.sim.qpos, self.sim.xpos, self.sim.xquat)
+    held = gripper.states(self.hands, self.sim)
     still = np.zeros((self.num_envs, len(HANDS), 6))
     for _ in range(rows):
       self._command(held, still)
@@ -493,7 +495,8 @@ class Env[T: Task]:
     """Send every env's hands toward ``setpoint``, ``(num_envs, hands, 8)``, at
     ``twist``, ``(num_envs, hands, 6)``, from where each env stands."""
     self.embodiment.command(setpoint[..., :7], twist, self.cfg.clock.row_dt, self.sim)
-    gripper.grip(self.sim.ctrl, self._servos, setpoint[..., 7])
+    for hand, opening in zip(self.hands, setpoint[..., 7].T, strict=True):
+      hand.gripper.set_target(opening)
 
   def _advance(self, elapsed: Int64Array) -> None:
     """Run every env one row, which starts ``elapsed``, ``(num_envs,)``,

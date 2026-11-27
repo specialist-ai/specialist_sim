@@ -6,12 +6,13 @@ coupled, so this differs negligibly from the dataset's ``(left - right) / 2``.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import mujoco
 import numpy as np
 import specialist_description
 
-from specialist_sim.arrays import Float64Array, Int64Array
+from specialist_sim.arrays import Float64Array
 from specialist_sim.camera.lens import Lens
 
 # Every body a hand owns carries ``{hand}_gripper_`` as a prefix.
@@ -20,9 +21,8 @@ HANDS = ("left", "right")
 # facing +x.
 ACROSS = {"left": 1.0, "right": -1.0}
 
-# The opening when the pads meet, and at its open limit.
-SHUT = -0.1518
-OPEN = 0.6981
+# The finger servo's stiffness, N m/rad, and damping, N m s/rad: the robot's.
+GAINS = (116.0, 1.27)
 
 # The geom group the lens tracer and the overview video draw.
 DRAWN = 1
@@ -41,33 +41,20 @@ class Hand:
   tag: int
   """The base tag body, whose pose is the hand's state."""
   lens_site: int
-  fingers: tuple[int, int]
-  """Where the left and right finger angles sit in ``qpos``."""
-  servo: int
-  """The right finger's position servo, which the left finger follows."""
+  gripper: "Gripper"
   pads: tuple[int, ...]
   """Geom ids."""
   housing: tuple[int, ...]
   """The geoms of the ``HOUSING`` its lens looks out of."""
 
 
-def _described(side: int, finger: tuple[float, float]) -> mujoco.MjSpec:
-  """The gripper as described, with a finger servo of ``finger``'s stiffness and
-  damping. The hand at ``side``, its index in ``HANDS``, gets a contact bit of
-  its own that meets the other's, since the description lets two grippers pass
-  through each other."""
+def _described(side: int) -> mujoco.MjSpec:
+  """The gripper as described. The hand at ``side``, its index in ``HANDS``, gets
+  a contact bit of its own that meets the other's, since the description lets two
+  grippers pass through each other."""
   described = mujoco.MjSpec.from_file(
     str(specialist_description.get_mjcf_path("specialist_actuated"))
   )
-  # A servo on the right finger; the description couples the left to it.
-  servo = described.add_actuator(
-    name="right_finger", target="right_finger", trntype=mujoco.mjtTrn.mjTRN_JOINT
-  )
-  servo.biastype = mujoco.mjtBias.mjBIAS_AFFINE
-  stiffness, damping = finger
-  servo.gainprm[0] = stiffness
-  servo.biasprm[1] = -stiffness
-  servo.biasprm[2] = -damping
   for geom in described.geoms:
     if geom.contype == 2:
       geom.contype = 2 << side
@@ -81,10 +68,11 @@ def attach(
   hand: str,
   lens: Lens,
   finger: tuple[float, float],
-) -> None:
-  """Attach a hand's gripper so its base tag lands on ``body``, and add the lens
-  site ``{hand}_gripper_lens`` on the base where ``lens`` sits."""
-  described = _described(HANDS.index(hand), finger)
+) -> "Gripper":
+  """Attach a hand's gripper so its base tag lands on ``body``, add the lens site
+  ``{hand}_gripper_lens`` on the base where ``lens`` sits, and return its
+  ``Gripper``, of ``finger``'s gains."""
+  described = _described(HANDS.index(hand))
   tag = described.body("base_tag")
   pos, quat = np.zeros(3), np.zeros(4)
   mujoco.mju_negPose(pos, quat, tag.pos, tag.quat)
@@ -94,11 +82,11 @@ def attach(
   spec.body(f"{hand}_gripper_base").add_site(
     name=f"{hand}_gripper_lens", pos=list(lens.pos), quat=list(lens.quat)
   )
+  return Gripper(spec, f"{hand}_gripper_", finger)
 
 
-def bind(model: mujoco.MjModel, hand: str) -> Hand:
+def bind(model: mujoco.MjModel, hand: str, gripper: "Gripper") -> Hand:
   prefix = f"{hand}_gripper_"
-  left, right = (model.joint(f"{prefix}{side}_finger") for side in ("left", "right"))
   fingers = [model.body(f"{prefix}{side}_finger").id for side in ("left", "right")]
   pads = (model.geom_condim == GRIPPING) & np.isin(model.geom_bodyid, fingers)
   housing = tuple(f"{prefix}{part}" for part in HOUSING)
@@ -107,8 +95,7 @@ def bind(model: mujoco.MjModel, hand: str) -> Hand:
     base=model.body(f"{prefix}base").id,
     tag=model.body(f"{prefix}base_tag").id,
     lens_site=model.site(f"{prefix}lens").id,
-    fingers=(int(left.qposadr[0]), int(right.qposadr[0])),
-    servo=int(model.actuator(right.name).id),
+    gripper=gripper,
     pads=tuple(np.flatnonzero(pads).tolist()),
     housing=tuple(
       geom for geom in range(model.ngeom) if model.geom(geom).name.startswith(housing)
@@ -116,21 +103,43 @@ def bind(model: mujoco.MjModel, hand: str) -> Hand:
   )
 
 
-def grip(ctrl: Float64Array, servos: Int64Array, opening: Float64Array) -> None:
-  """Send every hand's servo, ``(hands,)``, an opening, ``(num_envs, hands)``:
-  the servo turns the right finger, which stands at minus the opening."""
-  ctrl[:, servos] = -opening
-
-
-def states(
-  hands: Sequence[Hand],
-  qpos: Float64Array,
-  xpos: Float64Array,
-  xquat: Float64Array,
-) -> Float64Array:
-  """Every hand read out of ``n`` kinematics, ``qpos`` ``(n, nq)``, ``xpos``
-  ``(n, nbody, 3)`` and ``xquat`` ``(n, nbody, 4)``: its base tag's position
-  and quaternion, then its opening, ``(n, hands, 8)``."""
+def states(hands: Sequence[Hand], data: Any) -> Float64Array:
+  """Every hand in ``data``, the MjData or Batch its grippers are bound to: its base
+  tag's position and quaternion, then its opening, ``(..., hands, 8)``."""
   tag = [hand.tag for hand in hands]
-  opening = -qpos[:, [hand.fingers[1] for hand in hands], None]
-  return np.concatenate([xpos[:, tag], xquat[:, tag], opening], axis=-1)
+  opening = np.stack([hand.gripper.openness() for hand in hands], -1)[..., None]
+  return np.concatenate([data.xpos[..., tag, :], data.xquat[..., tag, :], opening], -1)
+
+
+def fingers(openness: Any) -> dict[str, Any]:
+  """The described finger joint angles at ``openness``, by name."""
+  return {"left_finger": openness, "right_finger": -openness}
+
+
+class Gripper:
+  """A gripper as a black box, like specialist_sdk's: openness in, openness out, rad,
+  positive opening. Adds its servo, on the right finger, to the gripper ``prefix`` names
+  in ``spec``."""
+
+  # The openness where the pads meet, and at the open stop.
+  closed, open = -0.1518, 0.6981
+
+  def __init__(
+    self, spec: mujoco.MjSpec, prefix: str = "", gains: tuple[float, ...] = GAINS
+  ):
+    self.name = f"{prefix}right_finger"
+    servo = spec.add_actuator(
+      name=self.name, target=self.name, trntype=mujoco.mjtTrn.mjTRN_JOINT
+    )
+    servo.set_to_position(kp=gains[0], kv=gains[1])
+
+  def bind(self, data: Any) -> None:
+    """Drive and read ``data``, an MjData or a Batch of the model compiled from the
+    spec; a Batch takes and gives one openness per sim."""
+    self._ctrl, self._qpos = data.actuator(self.name).ctrl, data.joint(self.name).qpos
+
+  def set_target(self, openness: Any) -> None:
+    self._ctrl[..., 0] = -openness
+
+  def openness(self) -> Any:
+    return -self._qpos[..., 0]

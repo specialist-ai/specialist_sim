@@ -3,6 +3,7 @@
 import mujoco
 import numpy as np
 import pytest
+import specialist_description
 
 from fixtures.scene import Bare
 from specialist_sim import gripper, rotation
@@ -30,11 +31,11 @@ def test_a_hand_is_read_back_where_its_embodiment_put_it(
   )
   for index, (hand, state) in enumerate(zip(env.hands, states, strict=True)):
     env.embodiment.place(data.qpos, index, state[:7])
-    data.qpos[list(hand.fingers)] = state[7], -state[7]
+    for joint, angle in gripper.fingers(state[7]).items():
+      data.joint(f"{hand.name}_gripper_{joint}").qpos = angle
+    hand.gripper.bind(data)
   mujoco.mj_kinematics(model, data)
-  read = gripper.states(env.hands, data.qpos[None], data.xpos[None], data.xquat[None])[
-    0
-  ]
+  read = gripper.states(env.hands, data)
   assert read[:, :3] == pytest.approx(states[:, :3], abs=1e-6)
   assert np.abs(read[:, 3:7]) == pytest.approx(np.abs(states[:, 3:7]), abs=1e-6)
   assert read[:, 7] == pytest.approx(states[:, 7])
@@ -57,3 +58,18 @@ def test_the_two_hands_collide_with_each_other() -> None:
     if {roots[contact.geom[0]], roots[contact.geom[1]]} == rigs
   ]
   assert between, "one gripper passes through the other"
+
+
+def test_a_gripper_reaches_its_target_and_poses_both_fingers() -> None:
+  spec = mujoco.MjSpec.from_file(
+    str(specialist_description.get_mjcf_path("specialist_actuated"))
+  )
+  one = gripper.Gripper(spec)
+  model = spec.compile()
+  data = mujoco.MjData(model)
+  one.bind(data)
+  one.set_target(0.3)
+  for _ in range(2000):
+    mujoco.mj_step(model, data)
+  assert one.openness() == pytest.approx(0.3, abs=1e-3)
+  assert gripper.fingers(0.3) == {"left_finger": 0.3, "right_finger": -0.3}

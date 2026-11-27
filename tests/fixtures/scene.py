@@ -112,5 +112,4 @@ class Idle:
 
 def hands(env: Env[Any]) -> Float64Array:
   """Every env's hands as they stand, ``(num_envs, hands, 8)``."""
-  sim = env.sim
-  return gripper.states(env.hands, sim.qpos, sim.xpos, sim.xquat)
+  return gripper.states(env.hands, env.sim)

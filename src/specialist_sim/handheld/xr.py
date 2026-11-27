@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from specialist_sim import gripper, rotation
+from specialist_sim import rotation
 from specialist_sim.arrays import Float64Array
+from specialist_sim.gripper import Gripper
 
 # The finger servo's stiffness and damping for a demonstrator's grip: critically
 # damped at 25 Hz on the right finger's armature.
@@ -79,7 +80,7 @@ def to_room(anchor: Float64Array, pose: Float64Array) -> Float64Array:
 def target(controller: Float64Array, trigger: float) -> Float64Array:
   """Where the gripper on a controller is sent, ``(8,)``: the controller's pose
   in the room frame ``(7,)`` and its trigger, from 0 released to 1 pulled."""
-  opening = (1.0 - trigger) * gripper.OPEN + trigger * gripper.SHUT
+  opening = (1.0 - trigger) * Gripper.open + trigger * Gripper.closed
   return np.append(rotation.compose(controller, MOUNT), opening)
 
 

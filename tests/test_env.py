@@ -20,14 +20,14 @@ from specialist_sim.env import (
   hold,
   interpolate,
 )
-from specialist_sim.gripper import HANDS, OPEN, SHUT
+from specialist_sim.gripper import HANDS, Gripper
 from specialist_sim.tasks.pick_place import PickPlace
 
 # The box the random commands stay inside.
 NEAR = np.array([0.25, -0.55, -0.40])
 FAR = np.array([0.85, 0.65, 0.25])
-LOW = np.array([*NEAR, *(-1.0,) * 4, SHUT])
-HIGH = np.array([*FAR, *(1.0,) * 4, OPEN])
+LOW = np.array([*NEAR, *(-1.0,) * 4, Gripper.closed])
+HIGH = np.array([*FAR, *(1.0,) * 4, Gripper.open])
 
 
 def _open(env: Env[Any]) -> Observation:
@@ -314,6 +314,8 @@ def test_the_rows_of_a_step_are_kept_for_a_reader() -> None:
   env.step(plan)
   setpoint, _ = interpolate(last, plan[:, : clock.n_action_steps], clock)
   data = mujoco.MjData(env.model)
+  for hand in env.hands:
+    hand.gripper.bind(data)
   for env_idx in range(2):
     rows = env.rows(env_idx)
     assert np.array_equal(rows.qpos[-1], env.sim.qpos[env_idx])
@@ -321,9 +323,7 @@ def test_the_rows_of_a_step_are_kept_for_a_reader() -> None:
     for qpos, state in zip(rows.qpos, rows.state, strict=True):
       data.qpos[:] = qpos
       mujoco.mj_kinematics(env.model, data)
-      stood = gripper.states(
-        env.hands, data.qpos[None], data.xpos[None], data.xquat[None]
-      )[0]
+      stood = gripper.states(env.hands, data)
       assert np.array_equal(stood, state)
   assert env.rows(0).timestamp == pytest.approx(
     np.arange(1, env.cfg.clock.per_step + 1) * env.cfg.clock.row_dt

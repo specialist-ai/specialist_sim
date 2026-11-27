@@ -14,6 +14,7 @@ from specialist_sim import gripper, rotation
 from specialist_sim.arrays import Float64Array
 from specialist_sim.camera.render import parts
 from specialist_sim.env import Env
+from specialist_sim.gripper import Gripper
 from specialist_sim.handheld import server, xr
 from specialist_sim.tasks.sort_lego import SortLego
 
@@ -78,7 +79,7 @@ def test_the_mount_holds_the_gripper_by_its_handle() -> None:
   controller = np.array([0.3, 1.0, -0.4, *upright])
   tag = xr.target(controller, 0.0)
   assert np.allclose(tag[:3], [0.3, 1.0 + xr.HANDLE, -0.4]), "above the fist"
-  assert tag[7] == gripper.OPEN and xr.target(controller, 1.0)[7] == gripper.SHUT
+  assert tag[7] == Gripper.open and xr.target(controller, 1.0)[7] == Gripper.closed
   axes = [rotation.rotate(tag[3:7], axis) for axis in np.eye(3)]
   assert np.allclose(axes, [[0, 0, -1], [-1, 0, 0], [0, 1, 0]], atol=1e-12), (
     "forward ahead, left to the left, up the handle"
