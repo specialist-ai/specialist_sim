@@ -29,7 +29,8 @@ hands jump to the controllers' new poses in the first rows after it. No episode
 keeps the rows within ``lead`` seconds after a reset.
 
 An episode's meta holds ``Env.describe()`` and how the episode ended. The
-README's Episodes section lists its keys.
+README's Episodes section lists its keys. Each row also keeps the head pose of
+the newest headset frame, in the room frame.
 """
 
 import time
@@ -41,6 +42,7 @@ import numpy as np
 import tyro
 
 from specialist_sim import episode
+from specialist_sim.arrays import Float64Array
 from specialist_sim.env import ROWWISE, Cfg, Env, Start
 from specialist_sim.episode import Episode, Rows
 from specialist_sim.gripper import HANDS
@@ -105,7 +107,9 @@ def record(
   newest: Inputs | None = None
   older: Inputs | None = None
   sent = observation.state[0, -1].copy()
-  taken: list[Rows] | None = None
+  head = np.full(7, np.nan)
+  # Each step's rows, and the head pose at each of them.
+  taken: list[tuple[Rows, Float64Array]] | None = None
   name = ""
   meta = env.describe()
   kept, total = 0, 0.0
@@ -116,12 +120,12 @@ def record(
     nonlocal notice
     notice = (headline, color, time.perf_counter() + NOTICE)
 
-  def save(rows: list[Rows], ended: str) -> None:
-    """Save ``rows`` as episode ``name`` unless they are empty or made no
+  def save(steps: list[tuple[Rows, Float64Array]], ended: str) -> None:
+    """Save ``steps`` as episode ``name`` unless they are empty or made no
     progress. ``ended`` says how the episode ended, and the rest of the meta
     comes from the env."""
     nonlocal kept, total
-    if rows and info["progress"][0] > 0:
+    if steps and info["progress"][0] > 0:
       account = {
         "score": {key: int(value[0]) for key, value in info["counts"].items()},
         "seed": int(info["seed"][0]),
@@ -130,12 +134,14 @@ def record(
         "failing": [list(touch) for touch in env.failing(0)],
         "unstable": bool(info["unstable"][0]),
       }
-      episode.save(out, Episode(name, episode.joined(rows), {**meta, **account}))
+      rows = episode.joined([rows for rows, _ in steps])
+      heads = np.concatenate([heads for _, heads in steps])
+      episode.save(out, Episode(name, rows, {**meta, **account}, heads))
       kept += 1
-      total += len(rows) * period
+      total += len(steps) * period
       notify(f"{ended.capitalize()} #{kept}", AMBER if ended == "failed" else GREEN)
       print(f"kept {name}, progress {info['progress'][0]:.2f}")
-    elif rows:
+    elif steps:
       notify("Not kept", GREY)
 
   due = time.perf_counter()
@@ -164,6 +170,7 @@ def record(
 
     if inputs is not None:
       now = time.perf_counter()
+      head = xr.to_room(anchor, inputs.head)
       # An untracked controller's gripper stands where it was last sent.
       for index, hand in enumerate(HANDS):
         if hand in inputs.hands:
@@ -175,7 +182,7 @@ def record(
       if rows.timestamp[-1] > lead:
         if not taken:
           name = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-        taken.append(rows)
+        taken.append((rows, np.tile(head, (len(rows.timestamp), 1))))
       if info["done"][0]:
         if info["success"][0]:
           save(taken, "success")

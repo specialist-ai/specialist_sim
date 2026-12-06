@@ -5,6 +5,10 @@ Row ``k`` is the env at ``timestamp[k]``, seconds from the episode's first row:
 * ``state``: the hands as they stood, ``(rows, hands, 8)``.
 * ``setpoint``: the setpoint each hand was chasing, ``(rows, hands, 8)``.
 * ``qpos``: the whole env, which images are traced from.
+* ``head``: the demonstrator's head ``[position(3), wxyz(4)]`` in the room
+  frame, ``(rows, 7)``, NaN until the headset reports. Its axes are the
+  headset's: ahead along -z, up along +y. An episode recorded before this
+  field, or not handheld, has none.
 * ``meta``: JSON, ``Env.describe()`` beside the recorder's own keys.
   ``env.make`` stands the same env again from it.
 
@@ -39,6 +43,7 @@ class Episode:
   name: str
   rows: Rows
   meta: dict[str, Any]
+  head: Float64Array | None = None
 
 
 def joined(rows: Sequence[Rows]) -> Rows:
@@ -53,11 +58,10 @@ def joined(rows: Sequence[Rows]) -> Rows:
 def save(folder: Path, episode: Episode) -> Path:
   folder.mkdir(parents=True, exist_ok=True)
   path = folder / f"{episode.name}.npz"
-  np.savez_compressed(
-    path,
-    **{column.name: getattr(episode.rows, column.name) for column in fields(Rows)},
-    meta=np.array(json.dumps(episode.meta)),
-  )
+  arrays = {column.name: getattr(episode.rows, column.name) for column in fields(Rows)}
+  if episode.head is not None:
+    arrays["head"] = episode.head
+  np.savez_compressed(path, **arrays, meta=np.array(json.dumps(episode.meta)))
   return path
 
 
@@ -67,4 +71,5 @@ def load(path: Path) -> Episode:
       name=path.stem,
       rows=Rows(*(stored[column.name] for column in fields(Rows))),
       meta=json.loads(str(stored["meta"])),
+      head=stored["head"] if "head" in stored.files else None,
     )

@@ -207,7 +207,8 @@ demonstrator's grip.
 ### Episodes
 
 `<name>.npz` (`episode.py`) holds, per row, the `timestamp`, the hands as they
-stood (`state`), the setpoints they chased (`setpoint`) and `qpos`, and a JSON
+stood (`state`), the setpoints they chased (`setpoint`), `qpos` and the
+demonstrator's head pose in the room frame (`head`, `sim-record` only), and a JSON
 `meta` that `env.make` stands the env again from. No image is
 stored. `episode.joined` puts an episode's steps end to end.
 
