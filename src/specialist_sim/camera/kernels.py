@@ -118,3 +118,12 @@ def trace(
     wp.atomic_add(
       image, p * 3 + channel, wp.int32(wp.clamp(shade[channel], 0.0, 1.0) * 255.0 + 0.5)
     )
+
+
+@wp.kernel
+def mean(
+  total: wp.array2d(dtype=wp.int32), rays: int, image: wp.array2d(dtype=wp.uint8)
+):
+  """Each channel's sum over its pixel's ``rays`` rays, rounded to their mean."""
+  frame, i = wp.tid()
+  image[frame, i] = wp.uint8((total[frame, i] + rays // 2) // rays)

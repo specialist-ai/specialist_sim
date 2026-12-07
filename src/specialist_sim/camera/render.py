@@ -149,6 +149,7 @@ class Renderer:
     self._position = wp.zeros((0, len(self.parts)), dtype=wp.vec3)
     self._rotation = wp.zeros((0, len(self.parts)), dtype=wp.mat33)
     self._image = wp.zeros((0, size * size * 3), dtype=wp.int32)
+    self._mean = wp.zeros((0, size * size * 3), dtype=wp.uint8)
     self._struck = wp.zeros((0, size * size), dtype=wp.int32)
 
   def render(
@@ -172,6 +173,7 @@ class Renderer:
       self._rotation = wp.zeros((scenes, len(self.parts)), dtype=wp.mat33)
     if frames > self._image.shape[0]:
       self._image = wp.zeros((frames, pixels * 3), dtype=wp.int32)
+      self._mean = wp.zeros((frames, pixels * 3), dtype=wp.uint8)
       self._struck = wp.zeros((frames, pixels), dtype=wp.int32)
     # A lens draws only the pixels inside its disc.
     self._image.zero_()
@@ -203,9 +205,13 @@ class Renderer:
             self._struck[frame],
           ],
         )
-    size, rays = self._size, self._supersample**2
-    total = self._image[:frames].numpy().reshape(scenes, len(which), size, size, 3)
+    wp.launch(
+      kernels.mean,
+      dim=(frames, pixels * 3),
+      inputs=[self._image[:frames], self._supersample**2, self._mean[:frames]],
+    )
+    size = self._size
     return (
-      ((total + rays // 2) // rays).astype(np.uint8),
+      self._mean[:frames].numpy().reshape(scenes, len(which), size, size, 3),
       self._struck[:frames].numpy().reshape(scenes, len(which), size, size),
     )
