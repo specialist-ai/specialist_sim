@@ -118,6 +118,15 @@ class Renderer:
     self._body = wp.array(
       np.array([part.body for part in self.parts], np.int32), dtype=wp.int32
     )
+    # Each part's bounding ball about its geom's origin, a little wide so that
+    # float error never culls a part a ray strikes.
+    self._radius = wp.array(
+      [
+        1.001 * float(np.linalg.norm(part.vertices, axis=1).max()) + 1e-4
+        for part in self.parts
+      ],
+      dtype=float,
+    )
     self.views = [
       _View(
         site,
@@ -181,6 +190,7 @@ class Renderer:
             self._meshes,
             self._position[scene],
             self._rotation[scene],
+            self._radius,
             view.seen,
             wp.vec3(*site_xpos[scene, view.site]),
             wp.mat33(*site_xmat[scene, view.site]),

@@ -5,6 +5,7 @@ from typing import Any
 import mujoco
 import numpy as np
 import pytest
+import warp as wp
 
 from fixtures.scene import BLIND, Bare, look, overhead
 from specialist_sim.camera.lens import Lens, project
@@ -29,9 +30,12 @@ def stood() -> Stood:
   return env, env.sim.get_data(0)
 
 
-def _renderer(env: Env[Bare], size: int) -> Any:
+def _renderer(env: Env[Bare], size: int, supersample: int = 1) -> Any:
   return Renderer(
-    env.model, [(hand.lens_site, Lens(), hand.housing) for hand in env.hands], size
+    env.model,
+    [(hand.lens_site, Lens(), hand.housing) for hand in env.hands],
+    size,
+    supersample,
   )
 
 
@@ -77,6 +81,26 @@ def test_a_lens_cannot_see_the_part_it_looks_out_of(stood: Stood) -> None:
     hidden = {name for name, drawn in zip(names, seen, strict=True) if not drawn}
     housing = tuple(f"{hand}_gripper_{part}" for part in HOUSING)
     assert hidden and hidden == {name for name in names if name.startswith(housing)}
+
+
+def test_skipping_the_parts_a_ray_cannot_strike_changes_no_pixel(stood: Stood) -> None:
+  """The bounding balls only save work: a ball wide enough to hold the whole room
+  queries every part for every ray, and draws the same views."""
+  env, data = stood
+  culled, every = _renderer(env, 96, 2), _renderer(env, 96, 2)
+  every._radius = wp.full(len(every.parts), np.inf, dtype=float)
+  poses = (
+    data.geom_xpos[None],
+    data.geom_xmat[None],
+    data.site_xpos[None],
+    data.site_xmat[None],
+  )
+  for got, want in zip(
+    culled.render(*poses, range(len(HANDS))),
+    every.render(*poses, range(len(HANDS))),
+    strict=True,
+  ):
+    np.testing.assert_array_equal(got, want)
 
 
 def test_a_body_lands_on_the_pixel_the_lens_projects_it_to(stood: Stood) -> None:

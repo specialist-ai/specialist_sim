@@ -4,10 +4,28 @@ import warp as wp
 
 
 @wp.func
+def misses(
+  center: wp.vec3, radius: float, origin: wp.vec3, ray: wp.vec3, best: float
+) -> bool:
+  """Whether the ray ``origin + t * ray`` meets the ball at ``center`` of
+  ``radius`` at no ``t`` in ``[0, best)``, the only hits a mesh query counts."""
+  to_center = center - origin
+  length = wp.dot(ray, ray)
+  along = wp.dot(to_center, ray) / length
+  gap = to_center - ray * along
+  inside = radius * radius - wp.dot(gap, gap)
+  if inside < 0.0:
+    return True
+  half = wp.sqrt(inside / length)
+  return along + half < 0.0 or along - half >= best
+
+
+@wp.func
 def nearest(
   meshes: wp.array(dtype=wp.uint64),
   position: wp.array(dtype=wp.vec3),
   rotation: wp.array(dtype=wp.mat33),
+  radius: wp.array(dtype=float),
   seen: wp.array(dtype=wp.int32),
   origin: wp.vec3,
   ray: wp.vec3,
@@ -18,6 +36,9 @@ def nearest(
   normal = wp.vec3(0.0, 0.0, 0.0)
   for part in range(meshes.shape[0]):
     if seen[part] == 0:
+      continue
+    # Skip a part the ray cannot strike nearer than the best before querying it.
+    if misses(position[part], radius[part], origin, ray, best):
       continue
     to_part = wp.transpose(rotation[part])
     hit = wp.mesh_query_ray(
@@ -35,10 +56,13 @@ def shadowed(
   meshes: wp.array(dtype=wp.uint64),
   position: wp.array(dtype=wp.vec3),
   rotation: wp.array(dtype=wp.mat33),
+  radius: wp.array(dtype=float),
   origin: wp.vec3,
   ray: wp.vec3,
 ) -> bool:
   for part in range(meshes.shape[0]):
+    if misses(position[part], radius[part], origin, ray, float(wp.inf)):
+      continue
     to_part = wp.transpose(rotation[part])
     if wp.mesh_query_ray_anyhit(
       meshes[part], to_part * (origin - position[part]), to_part * ray, wp.inf
@@ -52,6 +76,7 @@ def trace(
   meshes: wp.array(dtype=wp.uint64),
   position: wp.array(dtype=wp.vec3),
   rotation: wp.array(dtype=wp.mat33),
+  radius: wp.array(dtype=float),
   seen: wp.array(dtype=wp.int32),
   origin: wp.vec3,
   camera: wp.mat33,
@@ -69,7 +94,7 @@ def trace(
 ):
   i = wp.tid()
   ray = camera * bearings[i]
-  struck, along, normal = nearest(meshes, position, rotation, seen, origin, ray)
+  struck, along, normal = nearest(meshes, position, rotation, radius, seen, origin, ray)
   p = pixel[i]
   shade = wp.vec3(0.0, 0.0, 0.0)
   if struck >= 0:
@@ -80,7 +105,9 @@ def trace(
     lambert = wp.dot(normal, -key_dir)
     if lambert > 0.0:
       # 1 mm off the surface, so a face cannot shade itself.
-      if not shadowed(meshes, position, rotation, point + normal * 1.0e-3, -key_dir):
+      if not shadowed(
+        meshes, position, rotation, radius, point + normal * 1.0e-3, -key_dir
+      ):
         light += key_diffuse * lambert
     lambert = wp.dot(normal, -fill_dir)
     if lambert > 0.0:
