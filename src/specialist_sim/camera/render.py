@@ -90,7 +90,8 @@ class _View:
 class Renderer:
   """Every lens's view of a scene, each pixel the mean of its ``supersample`` by
   ``supersample`` rays. A view is a site, its lens, and the geoms it cannot see.
-  The model holds a shadow-casting key light and a shadowless fill."""
+  The model holds a shadow-casting key light and a shadowless fill. A ray that
+  strikes nothing shows the sky, black until ``set_sky``."""
 
   def __init__(
     self,
@@ -145,12 +146,20 @@ class Renderer:
       wp.vec3(*model.light_diffuse[fill]),
       wp.vec3(*model.light_ambient[fill]),
     ]
+    self.set_sky(None)
     # Room for the scenes and frames of the largest batch drawn so far.
     self._position = wp.zeros((0, len(self.parts)), dtype=wp.vec3)
     self._rotation = wp.zeros((0, len(self.parts)), dtype=wp.mat33)
     self._image = wp.zeros((0, size * size * 3), dtype=wp.int32)
     self._mean = wp.zeros((0, size * size * 3), dtype=wp.uint8)
     self._struck = wp.zeros((0, size * size), dtype=wp.int32)
+
+  def set_sky(self, sky: UInt8Array | None) -> None:
+    """Show ``sky``, an equirectangular image ``(rows, columns, 3)``, wherever a
+    ray strikes nothing: rows from straight up (+z) to straight down, columns once
+    around z from -x. ``None`` leaves it black."""
+    texels = np.zeros((1, 1, 3), np.float32) if sky is None else sky / np.float32(255)
+    self._sky = wp.array(np.ascontiguousarray(texels, np.float32), dtype=wp.vec3)
 
   def render(
     self,
@@ -201,6 +210,7 @@ class Renderer:
             self._albedo,
             self._body,
             *self._lights,
+            self._sky,
             self._image[frame],
             self._struck[frame],
           ],

@@ -8,7 +8,7 @@ import pytest
 import warp as wp
 
 from fixtures.scene import BLIND, Bare, look, overhead
-from specialist_sim.camera.lens import Lens, project
+from specialist_sim.camera.lens import Lens, Mei, project
 from specialist_sim.camera.render import Renderer, parts
 from specialist_sim.env import Env, Start
 from specialist_sim.gripper import HANDS, HOUSING
@@ -140,3 +140,74 @@ def test_a_geom_is_shaded_by_its_material_unless_it_has_a_color_of_its_own() -> 
   assert shaded["inked"] == pytest.approx([0.078] * 3, abs=1e-6)
   assert shaded["chalked"] == pytest.approx([0.867] * 3, abs=1e-6)
   assert shaded["painted"] == pytest.approx([0.9, 0.4, 0.1], abs=1e-6)
+
+
+def test_a_ray_that_strikes_nothing_takes_the_sky_and_no_other_pixel_changes(
+  stood: Stood,
+) -> None:
+  env, data = stood
+  poses = (
+    data.geom_xpos[None],
+    data.geom_xmat[None],
+    data.site_xpos[None],
+    data.site_xmat[None],
+  )
+  renderer = _renderer(env, 96)
+  black, bodies = renderer.render(*poses, range(len(HANDS)))
+  renderer.set_sky(np.full((4, 8, 3), [40, 200, 90], np.uint8))
+  painted, _ = renderer.render(*poses, range(len(HANDS)))
+  drawn = np.zeros(96 * 96, bool)
+  drawn[Lens().rays(96).pixel] = True
+  sky = drawn.reshape(96, 96) & (bodies[0] == -1)
+  assert sky.any(), "a lens sees past the room"
+  assert (painted[0][sky] == [40, 200, 90]).all()
+  assert (black[0][sky] == 0).all()
+  np.testing.assert_array_equal(painted[0][~sky], black[0][~sky])
+  renderer.set_sky(None)
+  np.testing.assert_array_equal(renderer.render(*poses, range(len(HANDS)))[0], black)
+
+
+def test_the_sky_runs_from_straight_up_to_straight_down_and_around_z_from_minus_x() -> (
+  None
+):
+  """Narrow pinholes at the origin, the only part high overhead, see the texel
+  their axis points at; each texel holds its own row and column."""
+  model = mujoco.MjModel.from_xml_string("""
+<mujoco>
+  <worldbody>
+    <light dir="0 0 -1" diffuse="0.5 0.5 0.5"/>
+    <light castshadow="false" dir="0 0 -1" ambient="0.5 0.5 0.5" diffuse="0.2 0.2 0.2"/>
+    <geom type="box" size="0.01 0.01 0.01" pos="0 0 50" group="1"/>
+  </worldbody>
+</mujoco>
+""")
+  data = mujoco.MjData(model)
+  mujoco.mj_kinematics(model, data)
+  pinhole = Lens(params=Mei(fx=20.0, fy=20.0, cx=0.5, cy=0.5), mask_radius=None)
+  renderer = Renderer(model, [(0, pinhole, ())], 5)
+  rows, columns = 8, 9
+  texels = np.zeros((rows, columns, 3), np.uint8)
+  texels[..., 0] = 30 * np.arange(rows)[:, None]
+  texels[..., 1] = 25 * np.arange(columns)[None, :]
+  renderer.set_sky(texels)
+  low = np.sin(np.radians(30.0))
+  ahead = np.cos(np.radians(30.0))
+  # Straight down; then 30 degrees below the horizon toward +x, +y and -y.
+  axes = {(7, None): (0, 0, -1), (5, 4): (ahead, 0, -low), (5, 6): (0, ahead, -low)}
+  axes[(5, 2)] = (0, -ahead, -low)
+  for (row, column), axis in axes.items():
+    z = np.asarray(axis, np.float64)
+    x = np.cross([0.0, 1.0, 0.0], z) if column is None else np.cross([0.0, 0.0, 1.0], z)
+    x /= np.linalg.norm(x)
+    turned = np.column_stack([x, np.cross(z, x), z])
+    image, body = renderer.render(
+      data.geom_xpos[None],
+      data.geom_xmat[None],
+      np.zeros((1, 1, 3)),
+      turned.reshape(1, 1, 9),
+      [0],
+    )
+    assert (body == -1).all()
+    assert (image[0, 0, ..., 0] == 30 * row).all(), axis
+    if column is not None:
+      assert (image[0, 0, ..., 1] == 25 * column).all(), axis

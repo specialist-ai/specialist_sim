@@ -531,6 +531,12 @@ class Env[T: Task]:
     )
     return out
 
+  def set_sky(self, sky: UInt8Array | None) -> None:
+    """What every env's lenses see where they see nothing of the room, as
+    ``Renderer.set_sky`` takes it; ``None`` for black."""
+    assert self._renderer is not None
+    self._renderer.set_sky(sky)
+
   def describe(self) -> dict[str, Any]:
     """What this env is, as JSON, which ``make`` stands again."""
     return {
