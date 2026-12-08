@@ -21,6 +21,7 @@ from specialist_sim.arrays import (
   UInt8Array,
 )
 from specialist_sim.camera.lens import Lens, Mei
+from specialist_sim.camera.lighting import Lights
 from specialist_sim.camera.render import Renderer
 from specialist_sim.camera.shutter import Shutter
 from specialist_sim.embodiment import Embodiment, Floating
@@ -536,6 +537,12 @@ class Env[T: Task]:
     ``Renderer.set_sky`` takes it; ``None`` for black."""
     assert self._renderer is not None
     self._renderer.set_sky(sky)
+
+  def set_lights(self, lights: Lights | None) -> None:
+    """The lights every env's lenses see the room by, as ``Renderer.set_lights``
+    takes them; ``None`` for the model's own."""
+    assert self._renderer is not None
+    self._renderer.set_lights(lights)
 
   def describe(self) -> dict[str, Any]:
     """What this env is, as JSON, which ``make`` stands again."""

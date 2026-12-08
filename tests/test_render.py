@@ -1,5 +1,6 @@
 """The tracer draws the scene the way the lens model projects it."""
 
+from dataclasses import replace
 from typing import Any
 
 import mujoco
@@ -8,6 +9,7 @@ import pytest
 import warp as wp
 
 from fixtures.scene import BLIND, Bare, look, overhead
+from specialist_sim.camera import lighting
 from specialist_sim.camera.lens import Lens, Mei, project
 from specialist_sim.camera.render import Renderer, parts
 from specialist_sim.env import Env, Start
@@ -211,3 +213,33 @@ def test_the_sky_runs_from_straight_up_to_straight_down_and_around_z_from_minus_
     assert (image[0, 0, ..., 0] == 30 * row).all(), axis
     if column is not None:
       assert (image[0, 0, ..., 1] == 25 * column).all(), axis
+
+
+def test_the_lights_shade_what_a_ray_strikes_and_leave_the_sky(stood: Stood) -> None:
+  env, data = stood
+  poses = (
+    data.geom_xpos[None],
+    data.geom_xmat[None],
+    data.site_xpos[None],
+    data.site_xmat[None],
+  )
+  renderer = _renderer(env, 96)
+  renderer.set_sky(np.full((4, 8, 3), [40, 200, 90], np.uint8))
+  plain, bodies = renderer.render(*poses, range(len(HANDS)))
+  renderer.set_lights(lighting.of(env.model))
+  np.testing.assert_array_equal(renderer.render(*poses, range(len(HANDS)))[0], plain)
+  dim = lighting.of(env.model)
+  dim = replace(
+    dim,
+    key_diffuse=0.5 * dim.key_diffuse,
+    fill_diffuse=0.5 * dim.fill_diffuse,
+    ambient=0.5 * dim.ambient,
+  )
+  renderer.set_lights(dim)
+  dimmed, _ = renderer.render(*poses, range(len(HANDS)))
+  struck = bodies[0] >= 0
+  sky = ~struck & (plain[0].sum(axis=-1) > 0)
+  np.testing.assert_array_equal(dimmed[0][sky], plain[0][sky])
+  assert dimmed[0][struck].astype(int).sum() < 0.6 * plain[0][struck].astype(int).sum()
+  renderer.set_lights(None)
+  np.testing.assert_array_equal(renderer.render(*poses, range(len(HANDS)))[0], plain)

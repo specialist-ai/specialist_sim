@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from specialist_sim.arrays import Float32Array, Float64Array, Int32Array, UInt8Array
-from specialist_sim.camera import kernels
+from specialist_sim.camera import kernels, lighting
 from specialist_sim.camera.lens import Lens, Rays
 from specialist_sim.gripper import DRAWN
 
@@ -90,8 +90,9 @@ class _View:
 class Renderer:
   """Every lens's view of a scene, each pixel the mean of its ``supersample`` by
   ``supersample`` rays. A view is a site, its lens, and the geoms it cannot see.
-  The model holds a shadow-casting key light and a shadowless fill. A ray that
-  strikes nothing shows the sky, black until ``set_sky``."""
+  The model holds a shadow-casting key light and a shadowless fill, which
+  ``set_lights`` can replace. A ray that strikes nothing shows the sky, black
+  until ``set_sky``."""
 
   def __init__(
     self,
@@ -137,15 +138,8 @@ class Renderer:
       )
       for site, lens, hidden in views
     ]
-    key = int(np.flatnonzero(model.light_castshadow)[0])
-    fill = int(np.flatnonzero(model.light_castshadow == 0)[0])
-    self._lights = [
-      wp.vec3(*model.light_dir[key]),
-      wp.vec3(*model.light_diffuse[key]),
-      wp.vec3(*model.light_dir[fill]),
-      wp.vec3(*model.light_diffuse[fill]),
-      wp.vec3(*model.light_ambient[fill]),
-    ]
+    self._model_lights = lighting.of(model)
+    self.set_lights(None)
     self.set_sky(None)
     # Room for the scenes and frames of the largest batch drawn so far.
     self._position = wp.zeros((0, len(self.parts)), dtype=wp.vec3)
@@ -153,6 +147,17 @@ class Renderer:
     self._image = wp.zeros((0, size * size * 3), dtype=wp.int32)
     self._mean = wp.zeros((0, size * size * 3), dtype=wp.uint8)
     self._struck = wp.zeros((0, size * size), dtype=wp.int32)
+
+  def set_lights(self, lights: lighting.Lights | None) -> None:
+    """Shade with ``lights``; ``None`` for the model's own."""
+    lights = self._model_lights if lights is None else lights
+    self._lights = [
+      wp.vec3(*lights.key_dir),
+      wp.vec3(*lights.key_diffuse),
+      wp.vec3(*lights.fill_dir),
+      wp.vec3(*lights.fill_diffuse),
+      wp.vec3(*lights.ambient),
+    ]
 
   def set_sky(self, sky: UInt8Array | None) -> None:
     """Show ``sky``, an equirectangular image ``(rows, columns, 3)``, wherever a
