@@ -1,4 +1,5 @@
-"""Rays shaded by a key light with a shadow and a flat fill, summed per pixel."""
+"""Rays shaded by a key light with a shadow and a flat fill, summed per pixel. A
+ray that strikes nothing takes the sky's color."""
 
 import warp as wp
 
@@ -71,6 +72,21 @@ def shadowed(
   return False
 
 
+@wp.func
+def backdrop(sky: wp.array2d(dtype=wp.vec3), ray: wp.vec3) -> wp.vec3:
+  """The sky's color toward ``ray``, in the world frame. The sky is unlit and
+  equirectangular: its rows run from straight up (+z) to straight down, its
+  columns once around z from -x."""
+  rows = sky.shape[0]
+  columns = sky.shape[1]
+  ahead = wp.normalize(ray)
+  polar = wp.acos(wp.clamp(ahead[2], -1.0, 1.0))
+  azimuth = wp.atan2(ahead[1], ahead[0])
+  row = wp.min(int(polar / wp.pi * float(rows)), rows - 1)
+  column = wp.min(int((azimuth / (2.0 * wp.pi) + 0.5) * float(columns)), columns - 1)
+  return sky[row, column]
+
+
 @wp.kernel
 def trace(
   meshes: wp.array(dtype=wp.uint64),
@@ -89,6 +105,7 @@ def trace(
   fill_dir: wp.vec3,
   fill_diffuse: wp.vec3,
   ambient: wp.vec3,
+  sky: wp.array2d(dtype=wp.vec3),
   image: wp.array(dtype=wp.int32),
   body: wp.array(dtype=wp.int32),
 ):
@@ -96,7 +113,7 @@ def trace(
   ray = camera * bearings[i]
   struck, along, normal = nearest(meshes, position, rotation, radius, seen, origin, ray)
   p = pixel[i]
-  shade = wp.vec3(0.0, 0.0, 0.0)
+  shade = backdrop(sky, ray)
   if struck >= 0:
     if wp.dot(normal, ray) > 0.0:
       normal = -normal
