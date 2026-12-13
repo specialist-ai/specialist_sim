@@ -2,8 +2,8 @@
 
 A simulated capture rig for collecting demonstrations and evaluating
 manipulation policies: grippers on their embodiment, in whatever room a task
-gives them. It comes with three tasks: LEGO sorting, LEGO disassembly and
-sorting, and pick-and-place. Demonstrations are recorded with a Quest.
+gives them. It comes with four tasks: LEGO sorting, LEGO disassembly and
+sorting, pick-and-place, and Push-T. Demonstrations are recorded with a Quest.
 
 ## Setup
 
@@ -114,7 +114,8 @@ every env into a `Verdict`: its progress, whether it failed, labels and counts.
 The goal holds where progress is 1; `Task.dwell` is the seconds it must hold
 before success latches. `Task.latched` names the labels held once true.
 `Task.fails` names, by object, the geom name prefixes that `Objects.failed`
-reports it touching. `Task.bonds` lists the bonds between objects, which a
+reports it touching. `Task.opening` holds every hand at one opening, whatever
+an action asks. `Task.bonds` lists the bonds between objects, which a
 reset activates and a load breaks, and `Objects.bonded` says which still hold.
 `Task()` is the lit empty room.
 
@@ -171,6 +172,7 @@ source. A rollout is deterministic: the same seeds give the same outcomes.
 uv run --extra handheld sim-record sort-lego --out ~/recordings/NAME
 uv run --extra handheld sim-record disassemble-sort-lego --out ~/recordings/NAME
 uv run --extra handheld sim-record pick-place --out ~/recordings/NAME
+uv run --extra handheld sim-record push-t --out ~/recordings/NAME
 ```
 
 Each task is a subcommand and its fields are its flags, `sim-record sort-lego
@@ -187,7 +189,7 @@ The left controller starts and the right one ends.
 
 | Action | Quest |
 | --- | --- |
-| Close the jaws | Trigger |
+| Close the jaws, unless the task holds them | Trigger |
 | Paused: record | X |
 | Recenter the scene in front of the head | Y |
 | Recording: keep the episode, lay a new layout, pause | A |
@@ -315,6 +317,32 @@ env.reset([0], start=Start(hands, cube))   # hands (2, 8); cube (1, 7)
 A cube starts off a tape target on the desk and is won when it rests on the
 tape, let go of, for half a second. It is lost once it falls off the desk.
 `info["labels"]` carries `picked`, latched.
+
+## The Push-T task
+
+```python
+from specialist_sim.env import Env
+from specialist_sim.tasks.push_t import PushT
+
+env = Env(PushT(), num_envs=8)
+observation, info = env.reset(range(8))
+```
+
+Diffusion Policy's Push-T on the desk, a millimeter for each of its units. A
+3D-printed T, 100 g and 30 mm thick, has a 120 by 30 mm bar and a 30 by 90 mm
+stem. Its frame's origin is the middle of the bar's outer edge, with x along
+the bar and y down the stem. The goal is a green T drawn at the desk's middle
+at 45 degrees. A reset lays the T flat with its origin in the 30 cm square
+about the goal, at a random yaw. Both hands start over the desk, one on each
+side of the goal, aimed at it.
+
+`PushT.opening` holds both grippers shut, so the hands can only push.
+Progress is Diffusion Policy's reward: the share of the goal the T covers, over
+0.95, at most 1. The share counts the goal's millimeter squares whose middles
+lie under the T seen from above. Progress is 0 while the T is not lying flat
+on the desk: tilted more than 15 degrees, or its origin more than 5 mm from
+its height at rest. The episode succeeds once the T covers 95 percent of the
+goal, and fails once the T falls off the desk.
 
 ## Replaying a recorded take
 

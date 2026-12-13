@@ -4,6 +4,7 @@ headset's browser shows the scene.
   uv run --extra handheld sim-record sort-lego --out ~/recordings/NAME
   uv run --extra handheld sim-record disassemble-sort-lego --out ~/recordings/NAME
   uv run --extra handheld sim-record pick-place --out ~/recordings/NAME
+  uv run --extra handheld sim-record push-t --out ~/recordings/NAME
 
 Each task's fields are its flags, ``sim-record sort-lego --mode pile``.
 
@@ -12,7 +13,7 @@ headset on USB, the run keeps the adb reverse in place. Over Wi-Fi, serve with
 ``--cert`` and ``--key``. Each gripper rides its controller, held by its handle.
 The left controller starts and the right one ends:
 
-    trigger    close the jaws
+    trigger    close the jaws, unless the task holds them
     X          paused: record
     Y          stand the scene in front of you again
     A          recording: keep the episode, lay a new layout, and pause
@@ -51,12 +52,14 @@ from specialist_sim.handheld.server import Page
 from specialist_sim.handheld.xr import Inputs
 from specialist_sim.tasks.disassemble_sort_lego import DisassembleSortLego
 from specialist_sim.tasks.pick_place import PickPlace
+from specialist_sim.tasks.push_t import PushT
 from specialist_sim.tasks.sort_lego import SortLego
 
 Recorded = (
   Annotated[SortLego, tyro.conf.subcommand("sort-lego")]
   | Annotated[DisassembleSortLego, tyro.conf.subcommand("disassemble-sort-lego")]
   | Annotated[PickPlace, tyro.conf.subcommand("pick-place")]
+  | Annotated[PushT, tyro.conf.subcommand("push-t")]
 )
 
 NOTICE = 2.0

@@ -229,6 +229,9 @@ class Task:
   """By object body, the geom name prefixes ``Objects.failed`` reports it touching."""
   bonds: ClassVar[tuple[Bond, ...]] = ()
   """The bonds between objects, which a reset activates and a load breaks."""
+  opening: ClassVar[float | None] = None
+  """The opening every hand is sent, whatever an action asks; ``None`` sends the
+  action's."""
   focus: ClassVar[Float64Array] = np.zeros(3)
   """The room point an overview looks at."""
 
@@ -426,7 +429,8 @@ class Env[T: Task]:
   ) -> tuple[Observation, dict[str, Any]]:
     """Track the leading actions of every env's action chunk, ``(num_envs,
     chunk_size, driven, 8)``, and judge where that leaves each env. With no
-    action every hand holds where it was last sent. After every row, the env
+    action every hand holds where it was last sent. A task's ``opening``
+    replaces every action's opening. After every row, the env
     breaks each bond whose load has reached its pull. Under ``Cfg.autoreset``, an env
     whose episode ended first opens seed + 1 under its standing hands."""
     if ended := np.flatnonzero(self._done & self.cfg.autoreset).tolist():
@@ -435,6 +439,8 @@ class Env[T: Task]:
     full = hold(self._last, clock.n_action_steps)
     if action is not None:
       full[:, :, self._driven] = action[:, : clock.n_action_steps]
+    if self.task.opening is not None:
+      full[..., 7] = self.task.opening
     setpoint, twist = interpolate(self._last, full, clock)
     for row in range(clock.per_step):
       self._command(setpoint[:, row], twist[:, row])
