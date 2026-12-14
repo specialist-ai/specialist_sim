@@ -337,11 +337,11 @@ about the goal, at a random yaw. Both hands start over the desk, one on each
 side of the goal, aimed at it.
 
 `PushT.opening` holds both grippers shut, so the hands can only push.
-Progress is Diffusion Policy's reward: the share of the goal the T covers, over
-0.95, at most 1. The share counts the goal's millimeter squares whose middles
+Progress is the share of the goal the T covers, over 0.90, at most 1:
+Diffusion Policy's reward with a lower bar than its 0.95. The share counts the goal's millimeter squares whose middles
 lie under the T seen from above. Progress is 0 while the T is not lying flat
 on the desk: tilted more than 15 degrees, or its origin more than 5 mm from
-its height at rest. The episode succeeds once the T covers 95 percent of the
+its height at rest. The episode succeeds once the T covers 90 percent of the
 goal, and fails once the T falls off the desk.
 
 ## Replaying a recorded take
