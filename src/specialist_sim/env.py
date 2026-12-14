@@ -92,6 +92,10 @@ class Cfg:
   """The hands whose images the observation carries; with none, nothing is
   traced."""
   autoreset: bool = True
+  fast: bool = False
+  """Trace on the GPU's RT cores rather than with warp: several times faster. Its
+  frames repeat exactly on one generation of GPU and lie a few pixels in a
+  million from the original mode's."""
 
 
 @dataclass(frozen=True)
@@ -272,8 +276,13 @@ class Env[T: Task]:
     seen = [self.hands[HANDS.index(hand)] for hand in cfg.image_hands]
     views = [(hand.lens_site, lenses[hand.name], hand.housing) for hand in seen]
     self._renderer = (
-      Renderer(model, views, cfg.image_size, cfg.supersample) if seen else None
+      Renderer(model, views, cfg.image_size, cfg.supersample, cfg.fast)
+      if seen
+      else None
     )
+    if seen:
+      mode = "fast mode, on the RT cores" if cfg.fast else "original mode, with warp"
+      print(f"specialist_sim traces in {mode}")
     self._shutter = Shutter(
       num_envs,
       len(seen),

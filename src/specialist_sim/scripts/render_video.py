@@ -31,10 +31,15 @@ def main() -> None:
   parser.add_argument(
     "--speed", type=float, default=1.0, help="playback speed, 0.5 is half speed"
   )
+  parser.add_argument(
+    "--fast", action="store_true", help="trace on the RT cores (Cfg.fast)"
+  )
   args = parser.parse_args()
 
   recorded = episode.load(args.episode)
-  env = make(recorded.meta, image_size=TILE, supersample=2, image_hands=HANDS)
+  env = make(
+    recorded.meta, image_size=TILE, supersample=2, image_hands=HANDS, fast=args.fast
+  )
   data = mujoco.MjData(env.model)
   rows = recorded.rows
   overview = mujoco.Renderer(env.model, TILE, TILE)

@@ -57,13 +57,22 @@ strict = true
 files = ["src/specialist_sim", "tests"]
 mypy_path = ["src", "tests"]
 explicit_package_bases = true
-# warp's array and kernel annotations are not Python types.
-exclude = ["src/specialist_sim/camera/kernels.py", "src/specialist_sim/camera/render.py"]
+# warp's array and kernel annotations are not Python types, nor are the OptiX
+# functions optix.py finds at run time.
+exclude = [
+  "src/specialist_sim/camera/kernels.py",
+  "src/specialist_sim/camera/optix.py",
+  "src/specialist_sim/camera/render.py",
+]
 
 [[tool.mypy.overrides]]
 module = ["mujoco", "mujoco.*", "warp", "warp.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["specialist_sim.camera.kernels", "specialist_sim.camera.render"]
+module = [
+  "specialist_sim.camera.kernels",
+  "specialist_sim.camera.optix",
+  "specialist_sim.camera.render",
+]
 follow_imports = "skip"
