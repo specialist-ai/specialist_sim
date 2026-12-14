@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from specialist_sim.arrays import Float32Array, Float64Array, Int32Array, UInt8Array
-from specialist_sim.camera import kernels
+from specialist_sim.camera import kernels, optix
 from specialist_sim.camera.lens import Lens, Rays
 from specialist_sim.gripper import DRAWN
 
@@ -75,13 +75,25 @@ def parts(model: mujoco.MjModel) -> list[Part]:
   return out
 
 
-class _View:
-  """One lens's view: its site, the parts it sees, and its rays."""
+# Pixels a side of the square tiles whose rays a fast trace takes together, so
+# that the threads running at once look at one patch of the scene.
+TILE = 4
 
-  def __init__(self, site: int, hidden: list[int], rays: Rays, count: int):
+
+class _View:
+  """One lens's view: its site, the parts it sees, and its rays, tile by tile
+  when ``tiled``. Within a tile the rays keep their order."""
+
+  def __init__(
+    self, site: int, hidden: list[int], rays: Rays, count: int, size: int, tiled: bool
+  ):
     self.site = site
-    self.bearings = wp.array(rays.bearings, dtype=wp.vec3)
-    self.pixel = wp.array(rays.pixel, dtype=wp.int32)
+    order = slice(None)
+    if tiled:
+      rows, columns = np.divmod(rays.pixel, size)
+      order = np.lexsort((np.arange(len(rays.pixel)), columns // TILE, rows // TILE))
+    self.bearings = wp.array(rays.bearings[order], dtype=wp.vec3)
+    self.pixel = wp.array(rays.pixel[order], dtype=wp.int32)
     seen = np.ones(count, np.int32)
     seen[hidden] = 0
     self.seen = wp.array(seen, dtype=wp.int32)
@@ -90,7 +102,9 @@ class _View:
 class Renderer:
   """Every lens's view of a scene, each pixel the mean of its ``supersample`` by
   ``supersample`` rays. A view is a site, its lens, and the geoms it cannot see.
-  The model holds a shadow-casting key light and a shadowless fill."""
+  The model holds a shadow-casting key light and a shadowless fill. ``fast``
+  traces on the RT cores, several times faster, a few pixels in a million apart
+  from warp's."""
 
   def __init__(
     self,
@@ -98,17 +112,10 @@ class Renderer:
     views: Sequence[tuple[int, Lens, Sequence[int]]],
     size: int,
     supersample: int = 1,
+    fast: bool = False,
   ):
     wp.init()
     self.parts = parts(model)
-    self._kept = [
-      wp.Mesh(
-        points=wp.array(part.vertices, dtype=wp.vec3),
-        indices=wp.array(np.ascontiguousarray(part.faces.ravel()), dtype=wp.int32),
-      )
-      for part in self.parts
-    ]
-    self._meshes = wp.array([mesh.id for mesh in self._kept], dtype=wp.uint64)
     self._geoms = np.array([part.geom for part in self.parts], np.int32)
     self._size = size
     self._supersample = supersample
@@ -124,9 +131,27 @@ class Renderer:
         [index for index, part in enumerate(self.parts) if part.geom in hidden],
         lens.rays(size, supersample),
         len(self.parts),
+        size,
+        fast,
       )
       for site, lens, hidden in views
     ]
+    if fast:
+      self._tracer = optix.Tracer(
+        [part.vertices for part in self.parts],
+        [part.faces for part in self.parts],
+        [view.seen.numpy() for view in self.views],
+      )
+    else:
+      self._tracer = None
+      self._kept = [
+        wp.Mesh(
+          points=wp.array(part.vertices, dtype=wp.vec3),
+          indices=wp.array(np.ascontiguousarray(part.faces.ravel()), dtype=wp.int32),
+        )
+        for part in self.parts
+      ]
+      self._meshes = wp.array([mesh.id for mesh in self._kept], dtype=wp.uint64)
     key = int(np.flatnonzero(model.light_castshadow)[0])
     fill = int(np.flatnonzero(model.light_castshadow == 0)[0])
     self._lights = [
@@ -167,35 +192,77 @@ class Renderer:
     # A lens draws only the pixels inside its disc.
     self._image.zero_()
     self._struck.fill_(-1)
-    self._position[:scenes].assign(np.asarray(geom_xpos[:, self._geoms], np.float32))
-    self._rotation[:scenes].assign(
-      np.asarray(geom_xmat[:, self._geoms], np.float32).reshape(scenes, -1, 3, 3)
+    position = np.asarray(geom_xpos[:, self._geoms], np.float32)
+    rotation = np.asarray(geom_xmat[:, self._geoms], np.float32).reshape(
+      scenes, -1, 3, 3
     )
-    for scene in range(scenes):
-      for index, view in enumerate(self.views[at] for at in which):
-        frame = scene * len(which) + index
-        wp.launch(
-          kernels.trace,
-          dim=len(view.pixel),
-          inputs=[
-            self._meshes,
-            self._position[scene],
-            self._rotation[scene],
-            view.seen,
-            wp.vec3(*site_xpos[scene, view.site]),
-            wp.mat33(*site_xmat[scene, view.site]),
-            view.bearings,
-            view.pixel,
-            self._albedo,
-            self._body,
-            *self._lights,
-            self._image[frame],
-            self._struck[frame],
-          ],
-        )
+    self._position[:scenes].assign(position)
+    self._rotation[:scenes].assign(rotation)
+    if self._tracer is not None:
+      self._trace_fast(position, rotation, site_xpos, site_xmat, which)
+    else:
+      for scene in range(scenes):
+        for index, view in enumerate(self.views[at] for at in which):
+          frame = scene * len(which) + index
+          wp.launch(
+            kernels.trace,
+            dim=len(view.pixel),
+            inputs=[
+              self._meshes,
+              self._position[scene],
+              self._rotation[scene],
+              view.seen,
+              wp.vec3(*site_xpos[scene, view.site]),
+              wp.mat33(*site_xmat[scene, view.site]),
+              view.bearings,
+              view.pixel,
+              self._albedo,
+              self._body,
+              *self._lights,
+              self._image[frame],
+              self._struck[frame],
+            ],
+          )
     size, rays = self._size, self._supersample**2
     total = self._image[:frames].numpy().reshape(scenes, len(which), size, size, 3)
     return (
       ((total + rays // 2) // rays).astype(np.uint8),
       self._struck[:frames].numpy().reshape(scenes, len(which), size, size),
+    )
+
+  def _trace_fast(
+    self,
+    position: Float32Array,
+    rotation: Float32Array,
+    site_xpos: Float64Array,
+    site_xmat: Float64Array,
+    which: Sequence[int],
+  ) -> None:
+    """Each frame's rays on the RT cores."""
+    assert self._tracer is not None
+    handles = self._tracer.scenes(position, rotation)
+    params = np.zeros(len(handles) * len(which), optix.PARAMS)
+    for scene, handle in enumerate(handles):
+      for index, at in enumerate(which):
+        view = self.views[at]
+        frame = scene * len(which) + index
+        params[frame] = (
+          handle,
+          view.bearings.ptr,
+          view.pixel.ptr,
+          self._rotation[scene].ptr,
+          self._tracer.points.ptr,
+          self._tracer.faces.ptr,
+          self._albedo.ptr,
+          self._body.ptr,
+          self._image[frame].ptr,
+          self._struck[frame].ptr,
+          len(view.pixel),
+          1 << at,
+          np.float32(site_xpos[scene, view.site]),
+          np.float32(site_xmat[scene, view.site]),
+          *self._lights,
+        )
+    self._tracer.launch(
+      params, [len(self.views[at].pixel) for at in which] * len(handles)
     )

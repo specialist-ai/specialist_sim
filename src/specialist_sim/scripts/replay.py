@@ -23,6 +23,9 @@ def main() -> None:
   parser.add_argument("--session", required=True)
   parser.add_argument("--layer", help="which state configuration to read")
   parser.add_argument("--out", type=Path, required=True)
+  parser.add_argument(
+    "--fast", action="store_true", help="trace on the RT cores (Cfg.fast)"
+  )
   args = parser.parse_args()
 
   take = Take(args.dataset, args.session, Clock(), args.layer)
@@ -31,7 +34,13 @@ def main() -> None:
   lenses = {
     hand: take.lens(track, size) for hand, track in zip(HANDS, take.tracks, strict=True)
   }
-  cfg = Cfg(lenses=lenses, image_size=size, camera_latency=0.0, autoreset=False)
+  cfg = Cfg(
+    lenses=lenses,
+    image_size=size,
+    camera_latency=0.0,
+    autoreset=False,
+    fast=args.fast,
+  )
   env = Env(Task(), cfg)
   env.reset([0], start=Start(take.state(0), np.zeros((0, 7)), np.zeros(len(HANDS))))
   gaps = []

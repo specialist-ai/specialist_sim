@@ -56,7 +56,12 @@ def twist(state: Float64Array, f_row: float) -> tuple[Float64Array, Float64Array
 
 
 def write(
-  path: Path, dataset: Path, hands: tuple[str, ...], scale: int, supersample: int
+  path: Path,
+  dataset: Path,
+  hands: tuple[str, ...],
+  scale: int,
+  supersample: int,
+  fast: bool = False,
 ) -> Path:
   """The state layer of ``hands`` the episode at ``path`` makes under ``dataset``."""
   recorded = episode.load(path)
@@ -78,6 +83,7 @@ def write(
       supersample=supersample,
       image_hands=(hand,),
       lenses={**described.cfg.lenses, hand: rig},
+      fast=fast,
     )
     blobs = [encode(env.trace(q[None])[0][0, 0]) for q in qpos[capture[k]]]
     q = state[:, i, [4, 5, 6, 3]]
@@ -120,8 +126,11 @@ def main() -> None:
   parser.add_argument("--hands", choices=("left", "right", "both"), default="right")
   parser.add_argument("--image-size", type=int, default=360)
   parser.add_argument("--supersample", type=int, default=8)
+  parser.add_argument(
+    "--fast", action="store_true", help="trace on the RT cores (Cfg.fast)"
+  )
   args = parser.parse_args()
   hands = HANDS if args.hands == "both" else (args.hands,)
   scale = LENS_WIDTH // args.image_size
   for path in args.episodes:
-    print(write(path, args.output_dir, hands, scale, args.supersample))
+    print(write(path, args.output_dir, hands, scale, args.supersample, args.fast))
