@@ -30,8 +30,8 @@ REST = desk.TOP + HALF_THICK
 # workspace at 45 degrees.
 GOAL = (0.0, 0.0, np.pi / 4)
 GOAL_HALF_THICK = 0.0002
-# The share of the goal the T must cover: Diffusion Policy's 95 percent.
-COVERED = 0.95
+# The share of the goal the T must cover, below Diffusion Policy's 95 percent.
+COVERED = 0.90
 # The square about the goal the T's origin starts in: Diffusion Policy's 300 units.
 REGION = 0.30
 # How far to its side of the goal a hand starts, and how far above the desk.

@@ -59,9 +59,9 @@ def test_a_t_on_its_goal_succeeds_and_a_t_off_the_desk_top_makes_no_progress() -
   for pose in (lifted, np.array([*ON_GOAL[:3], *edge])):
     verdict = env.task.judge(replace(objects, poses=pose[None, None]))
     assert verdict.progress[0] == 0.0, "only a T lying flat on the desk covers the goal"
-  moved = _moved(ON_GOAL, np.array([0.005, 0.0, 0.0]))
+  moved = _moved(ON_GOAL, np.array([0.010, 0.0, 0.0]))
   verdict = env.task.judge(replace(objects, poses=moved[None, None]))
-  assert verdict.progress[0] == 5700 / 6300 / COVERED
+  assert verdict.progress[0] == 5100 / 6300 / COVERED
 
 
 def test_a_fallen_t_ends_the_episode() -> None:
